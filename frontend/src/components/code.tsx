@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-
+import { API_BASE_URL } from "@/config/api";
 interface ATSAnalysis {
   ats_readiness_score: number;
   skill_match_percentage: number;
@@ -78,12 +78,12 @@ export default function Home() {
 
     try {
       const response = await fetch(
-        "http://127.0.0.1:8000/analyze",
-        {
-          method: "POST",
-          body: formData,
-        }
-      );
+  `${API_BASE_URL}/analyze`,
+  {
+    method: "POST",
+    body: formData,
+  }
+);
 
       if (!response.ok) {
         throw new Error("Failed to analyze resume");
