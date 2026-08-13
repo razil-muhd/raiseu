@@ -11,6 +11,7 @@ from app.models.analysis import Analysis
 from app.services.ai_service import analyze_with_ai
 from app.services.ats_service import check_ats
 from app.services.pdf_service import analyze_pdf
+from app.services.storage_service import download_resume
 
 import pymupdf
 import tempfile
@@ -54,31 +55,56 @@ async def analyze_resume(
             detail="Resume not found",
         )
 
-    # Check that the stored PDF still exists
-    if not os.path.exists(resume.file_path):
+    # Download the PDF from Supabase Storage
+    try:
+        file_bytes = download_resume(
+            resume.file_path
+        )
+    except Exception as exc:
+        print(
+            "Supabase download error:",
+            exc,
+        )
+
         raise HTTPException(
             status_code=404,
             detail="Resume file not found",
         )
 
-    # Read the saved PDF
-    with open(resume.file_path, "rb") as file:
-        file_bytes = file.read()
+    if not file_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail="Resume file is empty",
+        )
 
     # Extract resume text
-    pdf = pymupdf.open(
-        stream=file_bytes,
-        filetype="pdf",
-    )
+    try:
+        pdf = pymupdf.open(
+            stream=file_bytes,
+            filetype="pdf",
+        )
 
-    resume_text = ""
+        resume_text = ""
 
-    for page in pdf:
-        resume_text += page.get_text()
+        for page in pdf:
+            resume_text += page.get_text()
 
-    pdf.close()
+        pdf.close()
+
+    except Exception as exc:
+        print(
+            "PDF extraction error:",
+            exc,
+        )
+
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read the resume PDF",
+        )
 
     # Create temporary PDF for PDF analysis
+    temp_pdf_path = None
+
     with tempfile.NamedTemporaryFile(
         delete=False,
         suffix=".pdf",
@@ -113,8 +139,16 @@ async def analyze_resume(
             company_name=company_name,
             job_name=job_name,
             job_description=job_description,
-            ats_readiness_score=ats_result["ats_readiness_score"],
-            skill_match_percentage=ats_result["skill_match_percentage"],
+            ats_readiness_score=(
+                ats_result[
+                    "ats_readiness_score"
+                ]
+            ),
+            skill_match_percentage=(
+                ats_result[
+                    "skill_match_percentage"
+                ]
+            ),
             ats_result=ats_result,
             ai_result=ai_result,
         )
@@ -137,7 +171,11 @@ async def analyze_resume(
         }
 
     finally:
-        if os.path.exists(temp_pdf_path):
+        # Remove only the temporary local analysis file
+        if (
+            temp_pdf_path
+            and os.path.exists(temp_pdf_path)
+        ):
             os.remove(temp_pdf_path)
 
 
@@ -170,13 +208,21 @@ def get_analysis(
         "resume": {
             "id": analysis.resume.id,
             "version": analysis.resume.version,
-            "original_filename": analysis.resume.original_filename,
+            "original_filename": (
+                analysis.resume.original_filename
+            ),
         },
         "company_name": analysis.company_name,
         "job_name": analysis.job_name,
-        "job_description": analysis.job_description,
-        "ats_readiness_score": analysis.ats_readiness_score,
-        "skill_match_percentage": analysis.skill_match_percentage,
+        "job_description": (
+            analysis.job_description
+        ),
+        "ats_readiness_score": (
+            analysis.ats_readiness_score
+        ),
+        "skill_match_percentage": (
+            analysis.skill_match_percentage
+        ),
         "ats_analysis": analysis.ats_result,
         "ai_analysis": analysis.ai_result,
         "created_at": analysis.created_at,

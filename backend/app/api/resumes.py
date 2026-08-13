@@ -1,15 +1,20 @@
-import os
-import shutil
-
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+)
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.security import get_current_user
+
 from app.models.resume import Resume
 from app.models.user import User
 from app.models.analysis import Analysis
 
+from app.services.storage_service import upload_resume
 
 
 router = APIRouter(
@@ -27,11 +32,8 @@ def get_db():
         db.close()
 
 
-UPLOAD_DIR = "uploads/resumes"
-
-
 @router.post("/upload")
-def upload_resume(
+async def upload_resume_endpoint(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -46,38 +48,67 @@ def upload_resume(
     # Find the user's latest resume version
     latest_resume = (
         db.query(Resume)
-        .filter(Resume.user_id == current_user.id)
-        .order_by(Resume.version.desc())
+        .filter(
+            Resume.user_id == current_user.id
+        )
+        .order_by(
+            Resume.version.desc()
+        )
         .first()
     )
 
     if latest_resume:
-        next_version = latest_resume.version + 1
+        next_version = (
+            latest_resume.version + 1
+        )
     else:
         next_version = 1
 
-    # Make sure upload directory exists
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-
+    # Create a unique storage path
     filename = (
         f"user_{current_user.id}_v{next_version}.pdf"
     )
 
-    file_path = os.path.join(
-        UPLOAD_DIR,
-        filename,
+    storage_path = (
+        f"user_{current_user.id}/{filename}"
     )
 
-    # Save PDF to disk
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    # Read uploaded PDF into memory
+    file_bytes = await file.read()
 
-    # Save resume information in database
+    if not file_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is empty.",
+        )
+
+    # Upload PDF to Supabase Storage
+    try:
+        upload_resume(
+            file_bytes=file_bytes,
+            storage_path=storage_path,
+            content_type="application/pdf",
+        )
+    except Exception as exc:
+        print(
+            "Supabase upload error:",
+            exc,
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to upload resume.",
+        )
+
+    # Save resume metadata in Neon/PostgreSQL
     resume = Resume(
         user_id=current_user.id,
         version=next_version,
-        original_filename=file.filename,
-        file_path=file_path,
+        original_filename=(
+            file.filename
+            or f"resume_v{next_version}.pdf"
+        ),
+        file_path=storage_path,
     )
 
     db.add(resume)
@@ -102,8 +133,12 @@ def get_resumes(
 ):
     resumes = (
         db.query(Resume)
-        .filter(Resume.user_id == current_user.id)
-        .order_by(Resume.version.desc())
+        .filter(
+            Resume.user_id == current_user.id
+        )
+        .order_by(
+            Resume.version.desc()
+        )
         .all()
     )
 
@@ -119,12 +154,14 @@ def get_resumes(
         ]
     }
 
+
 @router.get("/{resume_id}/analyses")
 def get_resume_analyses(
     resume_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Make sure the resume belongs to the current user
     resume = (
         db.query(Resume)
         .filter(
@@ -142,8 +179,12 @@ def get_resume_analyses(
 
     analyses = (
         db.query(Analysis)
-        .filter(Analysis.resume_id == resume.id)
-        .order_by(Analysis.created_at.desc())
+        .filter(
+            Analysis.resume_id == resume.id
+        )
+        .order_by(
+            Analysis.created_at.desc()
+        )
         .all()
     )
 
