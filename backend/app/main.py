@@ -24,7 +24,10 @@ Base.metadata.create_all(bind=engine)
 # CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[
+    "http://localhost:3000",
+    "https://raiseu.vercel.app",
+],
     allow_methods=["*"],
     allow_headers=["*"],
 )
